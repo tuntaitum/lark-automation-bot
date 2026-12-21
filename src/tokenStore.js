@@ -93,3 +93,16 @@ export async function claimSupplyRequest(messageId) {
   const result = await redis.set(`supplyrequest:${messageId}`, '1', 'EX', 60 * 60 * 24 * 30, 'NX');
   return result === 'OK';
 }
+
+// Read both keys together; let Redis errors propagate so a failed read cannot
+// accidentally turn an opted-out or active chat into an inactive one.
+export async function getGroupActivity(chatId) {
+  const [activity, untracked] = await redis.mget(
+    `lastActivity:${chatId}`,
+    `untracked:${chatId}`
+  );
+  return {
+    lastActivity: activity === null ? null : Number(activity),
+    untracked: untracked === '1',
+  };
+}
