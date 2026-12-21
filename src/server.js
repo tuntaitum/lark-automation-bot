@@ -2,8 +2,9 @@ import 'dotenv/config';
 import express from 'express';
 import { handleEvent, handleNewVoice, handleCardAction } from './bot.js';
 import { exchangeCodeForToken, refreshUserToken } from './lark/auth.js';
-import { saveUserTokens, getLastActivity, setLastActivity, isGroupUntracked } from './tokenStore.js';
-import { listClientChats, getGroupMembers, sendGroupMessage } from './lark/messenger.js';
+import { saveUserTokens, getGroupActivity } from './tokenStore.js';
+import { listClientChats, sendGroupMessage } from './lark/messenger.js';
+import { sendWeeklyActivityReport, scheduleWeeklyActivityReport } from './activityReport.js';
 import { getMapData } from './lark/map.js';
 
 
@@ -103,48 +104,6 @@ app.listen(PORT, () => {
   console.log(`Server running on port ${PORT}`);
 });
 
-async function checkGroupActivity() {
-  console.log('Running daily activity check...');
-
-  try {
-    const { veggiChats, tplChats } = await listClientChats();
-    const allChats = [...veggiChats, ...tplChats];
-    const now = Date.now();
-    const THRESHOLD = 7 * 24 * 60 * 60 * 1000; // 7 days in ms
-
-    for (const chat of allChats) {
-      // skip untracked groups
-      const untracked = await isGroupUntracked(chat.chat_id);
-      if (untracked) {
-        console.log(`Skipping untracked group: ${chat.name}`);
-        continue;
-      }
-
-      const lastActivity = await getLastActivity(chat.chat_id);
-      const inactive = !lastActivity || (now - lastActivity) > THRESHOLD;
-
-      if (inactive) {
-        console.log(`Inactive group detected: ${chat.name}`);
-
-        // get all members to tag them
-        const members = await getGroupMembers(chat.chat_id);
-        console.log('Members:', JSON.stringify(members, null, 2));
-        await sendGroupMessage(
-          chat.chat_id,
-          `<at user_id="all">Everyone</at>\n\n⏰ No activity in over 7 days. Is there any progress with this client, or should this group be disbanded?\n\nType /disband to disband this group, or /untrack to remove this group from tracking.`
-        );
-
-        // reset timer after bot pings
-        await setLastActivity(chat.chat_id);
-      }
-    }
-
-    console.log('Activity check complete.');
-  } catch (error) {
-    console.error('Activity check error:', error.message);
-  }
-}
-
 async function keepOwnerTokenAlive() {
   try {
     await refreshUserToken(BOT_OWNER_ID);
@@ -154,30 +113,18 @@ async function keepOwnerTokenAlive() {
   }
 }
 
-function scheduleActivityCheck() {
-  const now = new Date();
-  const next9am = new Date();
-  
-  // set to 2am UTC = 9am Bangkok (UTC+7)
-  next9am.setUTCHours(2, 0, 0, 0);
-
-  // if 2am UTC already passed today, schedule for tomorrow
-  if (now >= next9am) {
-    next9am.setUTCDate(next9am.getUTCDate() + 1);
-  }
-
-  const msUntil9am = next9am - now;
-  const hoursUntil = (msUntil9am / 1000 / 60 / 60).toFixed(1);
-  console.log(`Activity check scheduled in ${hoursUntil} hours (next 9am Bangkok time)`);
-
-  setTimeout(() => {
-    checkGroupActivity();
-    // repeat every 24 hours after first run
-    setInterval(checkGroupActivity, 24 * 60 * 60 * 1000);
-  }, msUntil9am);
+// Only the configured main company chat receives inactivity reports.
+const reportChatId = process.env.ACTIVITY_REPORT_CHAT_ID?.trim();
+if (reportChatId) {
+  scheduleWeeklyActivityReport(() => sendWeeklyActivityReport({
+    reportChatId,
+    listClientChats,
+    getGroupActivity,
+    sendGroupMessage,
+  }));
+} else {
+  console.warn('Weekly activity report disabled: ACTIVITY_REPORT_CHAT_ID is not configured.');
 }
-
-scheduleActivityCheck();
 
 // run once on startup, then every 3 days
 keepOwnerTokenAlive();
