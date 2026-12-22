@@ -47,6 +47,31 @@ async function getBaseToken() {
   }
 }
 
+// Fetch one Voice Data record, rather than trusting the automation's snapshot.
+export async function getVoiceRecord(recordId) {
+  if (typeof recordId !== 'string' || !/^rec[A-Za-z0-9]+$/.test(recordId)) {
+    throw new Error('Invalid Voice record ID');
+  }
+
+  const tableId = process.env.VOICE_TABLE_ID;
+  if (!BASE_APP_TOKEN || !tableId) {
+    throw new Error('VOICE_TABLE_ID or STORY_BASE_APP_TOKEN is not configured');
+  }
+
+  const token = await getBaseToken();
+  const response = await fetch(
+    `https://open.larksuite.com/open-apis/bitable/v1/apps/${BASE_APP_TOKEN}/tables/${tableId}/records/${encodeURIComponent(recordId)}`,
+    { headers: { Authorization: `Bearer ${token}` } }
+  );
+  const data = await response.json();
+
+  if (!response.ok || data.code !== 0 || !data.data?.record?.fields) {
+    throw new Error(`Failed to fetch Voice record: ${data.msg || response.status}`);
+  }
+
+  return data.data.record;
+}
+
 async function fetchTableRecords(tableId, clientName) {
   const token = await getBaseToken();
 

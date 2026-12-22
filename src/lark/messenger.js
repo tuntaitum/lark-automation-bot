@@ -1,4 +1,5 @@
 import { getTenantAccessToken } from './auth.js';
+import { getVoiceRecord } from './base.js';
 
 export async function sendDirectMessage(userId, message) {
   const token = await getTenantAccessToken();
@@ -309,34 +310,68 @@ export async function sendAuthCard(userId) {
   return data;
 }
 
-export async function sendVoiceCard(chatId, body) {
+// Voice Data fields can be plain text, rich-text segments, or select arrays.
+function voiceText(value) {
+  if (value == null) return '';
+  if (Array.isArray(value)) return value.map(voiceText).filter(Boolean).join(', ');
+  if (typeof value === 'object') return voiceText(value.text ?? value.value ?? value.name);
+  return String(value).trim();
+}
+
+function voiceDate(value) {
+  const text = voiceText(value);
+  if (!text) return '-';
+  if (/^\d{13}$/.test(text)) {
+    const date = new Date(Number(text));
+    if (!Number.isNaN(date.getTime())) {
+      return date.toLocaleDateString('en-GB', {
+        timeZone: 'Asia/Bangkok', day: 'numeric', month: 'short', year: 'numeric',
+      });
+    }
+  }
+  return text;
+}
+
+export async function sendVoiceCard(chatId, recordId) {
+  // Read the latest answers on every send, including /voiceinfo.
+  const { fields } = await getVoiceRecord(recordId);
+  const solution = voiceText(fields['Cogistics Solution']);
+  const isVeggie = solution === 'Vegetable Industry Solutions';
+  if (!isVeggie && solution !== 'Food Pipeline Solutions') {
+    throw new Error('Voice record has an unknown Cogistics Solution');
+  }
+
   const token = await getTenantAccessToken();
-
-  const isVeggie = body.solution === 'Vegetable Industry Solutions';
-
   const BASE_APP_TOKEN = process.env.STORY_BASE_APP_TOKEN;
   const viewId = isVeggie ? 'vewK9icdwp' : 'vewFAgLH4L';
   const tableId = process.env.VOICE_TABLE_ID; // Voice Data table
-  const recordUrl = `https://larksuite.com/base/${BASE_APP_TOKEN}?table=${tableId}&view=${viewId}&record=${body.recordId}`;
+  const recordUrl = `https://larksuite.com/base/${BASE_APP_TOKEN}?table=${tableId}&view=${viewId}&record=${recordId}`;
+
+  const clientName = voiceText(fields['Client']) || '-';
+  const date = voiceDate(fields[process.env.VOICE_DATE_FIELD || 'Date'] ?? fields['Voice Date']);
+  const extraInfo = voiceText(fields['ข้อมูลเพิ่มเติม']);
+  const foodNeeds = voiceText(fields[process.env.LARK_FOOD_NEEDS_FIELD || '(3PL) ความต้องการของลูกค้า']);
+  const solutionExplain = voiceText(fields['อธิบาย Solution']);
 
   const headerColor = isVeggie ? 'green' : 'blue';
   const headerTitle = isVeggie
-    ? `🥦 Veggie Voice — ${body.clientName}`
-    : `🚛 3PL Voice — ${body.clientName}`;
+    ? `🥦 Veggie Voice — ${clientName}`
+    : `🚛 3PL Voice — ${clientName}`;
 
-  // build detail rows based on solution type
+  // Keep the card layout and record link, and use the simplified form fields.
   const details = isVeggie ? [
-    { tag: 'markdown', content: `**📅 Voice Date:** ${body.vDate}` },
-    { tag: 'markdown', content: `**🥬 กำลังตามหา:** ${body.veggieProduct || '-'}` },
-    { tag: 'markdown', content: `**😣 Pain Point:** ${body.solutionExplain || '-'}` },
-    { tag: 'markdown', content: `**📝 Extra Info:** ${body.extraInfo || '-'}` },
+    { tag: 'markdown', content: `**📅 Voice Date:** ${date}` },
+    { tag: 'markdown', content: `**🥬 กำลังตามหา:** ${voiceText(fields['สินค้าที่กำลังตามหา']) || '-'}` },
+    { tag: 'markdown', content: `**😣 Pain Point:** ${voiceText(fields['ปัญหาฝั่งลูกค้า']) || '-'}` },
+    { tag: 'markdown', content: `**📝 How can we help?:** ${solutionExplain || '-'}` },
   ] : [
-    { tag: 'markdown', content: `**📅 Voice Date:** ${body.vDate}` },
-    { tag: 'markdown', content: `**📦 Product:** ${body.tplProduct || '-'}` },
-    { tag: 'markdown', content: `**📍 Destination:** ${body.tplDestination || '-'}` },
-    { tag: 'markdown', content: `**😣 Pain Point:** ${body.solutionExplain || '-'}` },
-    { tag: 'markdown', content: `**📝 Extra Info:** ${body.extraInfo || '-'}` },
+    { tag: 'markdown', content: `**📅 Voice Date:** ${date}` },
+    { tag: 'markdown', content: `**📦 Product:** ${voiceText(fields['(3PL) สินค้ากับขนาดสินค้า']) || '-'}` },
+    { tag: 'markdown', content: `**📍 Destination:** ${voiceText(fields['(3PL) จุดหมายปลายทางของสินค้า']) || '-'}` },
+    { tag: 'markdown', content: `**📝 Requirements:** ${foodNeeds || solutionExplain || '-'}` },
   ];
+  // Older Voice records may still contain answers to the removed questions.
+  if (extraInfo) details.push({ tag: 'markdown', content: `**📝 Extra Info:** ${extraInfo}` });
 
   const card = {
     schema: '2.0',

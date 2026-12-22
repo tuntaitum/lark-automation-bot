@@ -73,7 +73,7 @@ app.post('/webhook', async (req, res) => {
 
 // webhook for new voice from client voice tracking base
 app.post('/voice-webhook', async (req, res) => {
-  const body = req.body.body; //clientName, vDate, solution, solutionExplain, veggieProduct, tplProduct, tplDestination, extraInfo 
+  const body = req.body.body; // clientName, solution, recordId (or recordID); card fields are fetched from Base
 
   res.status(200).json({ success: true });
 

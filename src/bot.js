@@ -1,6 +1,6 @@
 import { sendDirectMessage, sendGroupMessage, sendGroupMention, createGroupChat, getGroupInfo, renameGroupChat, pinMessage, listClientChats, disbandGroupChat, getGroupMembers, sendAuthCard, sendVoiceCard, sendSupplyRequestCard, supplyRequestSubmittedCard } from './lark/messenger.js';
 import { copyTemplate, createNoteFile } from './lark/drive.js';
-import { getUserTokens, setLastActivity, deleteLastActivity, untrackGroup, trackGroup, deleteUntracked, claimSupplyRequest } from './tokenStore.js';
+import { getUserTokens, setLastActivity, deleteLastActivity, untrackGroup, trackGroup, deleteUntracked, claimSupplyRequest, setVoiceRecordForChat, getVoiceRecordForChat, deleteVoiceRecordForChat } from './tokenStore.js';
 import { getClientStory, formatStoryMessage, createSupplyRequestRecord, sendSupplyWorkflowWebhook } from './lark/base.js';
 import { createTask } from './lark/tasks.js';
 import { getCompanyInfo, formatCompanyInfo } from './lark/dbd.js';
@@ -12,6 +12,7 @@ const CSN_TRIGGER_KEYWORD = '/CSN';
 const SNSHEET_TRIGGER_KEYWORD = '/SNsheet';
 const GREETINGS_TRIGGER_KEYWORD = ['hello', 'hi', 'hey', 'หวัดดี', 'สวัสดี', 'สวัสดีครับ', 'สวัสดีค่ะ', 'Ni hao', '你好', '您好'];
 const VOICEFORM_TRIGGER_KEYWORD = '/voiceform';
+const VOICEINFO_TRIGGER_KEYWORD = '/voiceinfo';
 const RENAME_TRIGGER_KEYWORD = '/rename';
 const STORY_TRIGGER_KEYWORD = '/story';
 const LISTGC_TRIGGER_KEYWORD = '/listgc';
@@ -94,6 +95,9 @@ export async function handleEvent(body) {
         '',
         '📋 **/notefile** (in group chat)',
         'Creates a Note File using the group name as client name.',
+        '',
+        '📋 **/voiceinfo** (in a Client Voice group)',
+        'Resends the latest Voice card from Lark Base.',
         '',
         '📝 **/CSN** (in group chat)',
         'Tags CEO to create a CSN sheet for the client.',
@@ -347,6 +351,7 @@ export async function handleEvent(body) {
       await disbandGroupChat(chatId);
       await deleteLastActivity(chatId);
       await deleteUntracked(chatId);
+      await deleteVoiceRecordForChat(chatId);
       return;
     }
 
@@ -354,6 +359,29 @@ export async function handleEvent(body) {
     if (GREETINGS_TRIGGER_KEYWORD.includes(text?.toLowerCase())) {
       const greetingReturnMessage = `👋 Hello, <at user_id="${senderUserId}"></at>. Type /help to see what I can do [Delighted]`;
       await sendDirectMessage(senderUserId, greetingReturnMessage);
+      return;
+    }
+
+    // /voiceinfo — resend current Voice Data in the originating group only.
+    if (text === VOICEINFO_TRIGGER_KEYWORD) {
+      if (event.message.chat_type !== 'group') {
+        await sendDirectMessage(senderUserId, 'Please use /voiceinfo in a Client Voice group.');
+        return;
+      }
+
+      const chatId = event.message.chat_id;
+      try {
+        const recordId = await getVoiceRecordForChat(chatId);
+        if (!recordId) {
+          await sendGroupMessage(chatId, 'No Client Voice record is linked to this group.');
+          return;
+        }
+
+        await sendVoiceCard(chatId, recordId);
+      } catch (error) {
+        console.error('Voice info error:', error.message);
+        await sendGroupMessage(chatId, 'Unable to retrieve the Voice record. Please try again later.');
+      }
       return;
     }
 
@@ -436,16 +464,20 @@ export async function handleNewVoice(body) {
 
     //Define Variables
     const clientName = body?.clientName;
-    const vDate = body?.vDate;
     const solution = body?.solution;
+    const recordId = body?.recordId ?? body?.recordID;
+    if (typeof recordId !== 'string' || !/^rec[A-Za-z0-9]+$/.test(recordId)) {
+      throw new Error('Voice webhook is missing a valid recordId');
+    }
 
     if (solution === "Vegetable Industry Solutions")  {
       const members = [...new Set([...DEFAULT_VEGGIES_MEMBER_IDS, BOT_OWNER_ID, CEO_USER_ID])];
       const chatId = await createGroupChat(`${clientName} - Veggie Solution`, members);
+      await setVoiceRecordForChat(chatId, recordId);
 
       await sendGroupMessage(chatId, `👋 Group created for *${clientName}*, service: Veggie Solution. \nTo create a supply knowledge sheet, type /SNsheet`);
       await sendDirectMessage(BOT_OWNER_ID, `✅ Done! Veggie Solution group created for *${clientName}*.`);
-      const voiceCard = await sendVoiceCard(chatId, body);
+      const voiceCard = await sendVoiceCard(chatId, recordId);
       // const noteFileLink = await createNoteFile(clientName);
       // const noteFilemessage = await sendGroupMessage(chatId, `📋 Note File created for *${clientName}*:\n${noteFileLink}`);
       await pinMessage(voiceCard);
@@ -454,10 +486,11 @@ export async function handleNewVoice(body) {
     } else {
       const members = [...new Set([...DEFAULT_3PL_MEMBER_IDS, BOT_OWNER_ID, CEO_USER_ID])];
       const chatId = await createGroupChat(`${clientName} - 3PL`, members);
+      await setVoiceRecordForChat(chatId, recordId);
       
       await sendGroupMessage(chatId, `👋 Group created for *${clientName}*, service: 3PL.`);
       await sendDirectMessage(BOT_OWNER_ID, `✅ Done! 3PL group created for *${clientName}*.`);
-      const voiceCard = await sendVoiceCard(chatId, body);
+      const voiceCard = await sendVoiceCard(chatId, recordId);
       // const noteFileLink = await createNoteFile(clientName);
       // const noteFilemessage = await sendGroupMessage(chatId, `📋 Note File created for *${clientName}*:\n${noteFileLink}`);
       await pinMessage(voiceCard);

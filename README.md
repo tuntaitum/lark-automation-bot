@@ -7,3 +7,21 @@ The report runs every Monday at 09:00 Bangkok time. It includes 3PL and Veggie S
 The process must be running at the scheduled time; run a single scheduler instance to avoid duplicate digests. The old reminder implementation wrote its own sends into `lastActivity`, so those pre-existing timestamps cannot be distinguished from human activity until new human messages arrive or seven days pass.
 
 Run the offline tests with `node --test test/activityReport.test.js`.
+
+# Refresh a Client Voice card
+
+The Base workflow should continue to POST to `/voice-webhook` with its existing nested `body` object containing `clientName`, `solution` and the Voice Data `recordId` (`recordID` is accepted too). The ID must be the actual Voice Data record, not the ID of a linked Tasks or Story record. The existing delay and group-creation logic remain in place.
+
+When a new group is created by that workflow, its Voice record ID is stored under `voiceRecord:<chatId>` in the existing Redis instance, without an expiration. This assumes that Redis remains persistent; if Redis data is lost, the association is lost as well. No record association is guessed from group names. Pre-existing groups or manually created groups have no mapping unless one is explicitly backfilled by an administrator. Disbanding a group deletes the association.
+
+Both the initial pinned card and the group-only `/voiceinfo` command fetch the current record from Base. The command posts a new card (it does not replace or pin the old card). Missing mappings and read errors produce a message without showing unrelated record data.
+
+Existing `STORY_BASE_APP_TOKEN` and `VOICE_TABLE_ID` must identify the Voice Data table, and Lao Gong must have permission to read it. The card uses the same column names as the form: Client, Cogistics Solution, สินค้าที่กำลังตามหา, ปัญหาฝั่งลูกค้า, อธิบาย Solution, (3PL) สินค้ากับขนาดสินค้า, (3PL) จุดหมายปลายทางของสินค้า, and the new (3PL) ความต้องการของลูกค้า. Historical ข้อมูลเพิ่มเติม is shown if populated. Set optional `LARK_FOOD_NEEDS_FIELD` if the new requirements column has a different name. The date column defaults to Date (fallback Voice Date); set optional `VOICE_DATE_FIELD` if the actual name differs. Verify these names in the actual Base before deploying.
+
+Run the offline mocked Voice tests and existing activity tests with Node 22+ (module mocking enabled):
+
+```sh
+node --experimental-test-module-mocks --test test/voiceInfo.test.js test/activityReport.test.js
+```
+
+These tests do not contact real Lark or Redis. Test in a non-production group and Base before merging, including a partial form, completing it after the initial card is sent, and calling `/voiceinfo`. The existing webhook authentication and group-creation idempotency are outside this change.
