@@ -1,5 +1,5 @@
 import { getTenantAccessToken } from './auth.js';
-import { getVoiceRecord } from './base.js';
+import { getVoiceRecord, getVoiceGroupChatId } from './base.js';
 
 export async function sendDirectMessage(userId, message) {
   const token = await getTenantAccessToken();
@@ -332,9 +332,13 @@ function voiceDate(value) {
   return text;
 }
 
-export async function sendVoiceCard(chatId, recordId) {
+export async function sendVoiceCard(chatId, recordId, { requireLinkedChat = false } = {}) {
   // Read the latest answers on every send, including /voiceinfo.
-  const { fields } = await getVoiceRecord(recordId);
+  const record = await getVoiceRecord(recordId);
+  if (requireLinkedChat && getVoiceGroupChatId(record) !== chatId) {
+    throw new Error('Voice record is no longer linked to this group');
+  }
+  const { fields } = record;
   const solution = voiceText(fields['Cogistics Solution']);
   const isVeggie = solution === 'Vegetable Industry Solutions';
   if (!isVeggie && solution !== 'Food Pipeline Solutions') {

@@ -47,22 +47,41 @@ async function getBaseToken() {
   }
 }
 
-// Fetch one Voice Data record, rather than trusting the automation's snapshot.
-export async function getVoiceRecord(recordId) {
-  if (typeof recordId !== 'string' || !/^rec[A-Za-z0-9]+$/.test(recordId)) {
-    throw new Error('Invalid Voice record ID');
-  }
+const VOICE_CHAT_ID_FIELD = 'Group Chat ID';
 
+function voiceRecordsUrl() {
   const tableId = process.env.VOICE_TABLE_ID;
   if (!BASE_APP_TOKEN || !tableId) {
     throw new Error('VOICE_TABLE_ID or STORY_BASE_APP_TOKEN is not configured');
   }
+  return `https://open.larksuite.com/open-apis/bitable/v1/apps/${BASE_APP_TOKEN}/tables/${tableId}/records`;
+}
 
+function voiceRecordUrl(recordId) {
+  if (typeof recordId !== 'string' || !/^rec[A-Za-z0-9]+$/.test(recordId)) {
+    throw new Error('Invalid Voice record ID');
+  }
+  return `${voiceRecordsUrl()}/${encodeURIComponent(recordId)}`;
+}
+
+function validateVoiceChatId(chatId) {
+  if (typeof chatId !== 'string' || !/^oc_[A-Za-z0-9]+$/.test(chatId)) {
+    throw new Error('Invalid group chat ID');
+  }
+}
+
+export function getVoiceGroupChatId(record) {
+  const value = extractFieldValue(record?.fields?.[VOICE_CHAT_ID_FIELD]);
+  return typeof value === 'string' && value !== '-' ? value.trim() : '';
+}
+
+// Fetch one Voice Data record, rather than trusting the automation's snapshot.
+export async function getVoiceRecord(recordId) {
+  const url = voiceRecordUrl(recordId);
   const token = await getBaseToken();
-  const response = await fetch(
-    `https://open.larksuite.com/open-apis/bitable/v1/apps/${BASE_APP_TOKEN}/tables/${tableId}/records/${encodeURIComponent(recordId)}`,
-    { headers: { Authorization: `Bearer ${token}` } }
-  );
+  const response = await fetch(url, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
   const data = await response.json();
 
   if (!response.ok || data.code !== 0 || !data.data?.record?.fields) {
@@ -70,6 +89,67 @@ export async function getVoiceRecord(recordId) {
   }
 
   return data.data.record;
+}
+
+// Write only the chat ID; the customer's other answers are never overwritten.
+export async function updateVoiceGroupChatId(recordId, chatId) {
+  validateVoiceChatId(chatId);
+  const url = voiceRecordUrl(recordId);
+  const token = await getTenantAccessToken();
+  const response = await fetch(url, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ fields: { [VOICE_CHAT_ID_FIELD]: chatId } }),
+  });
+  const data = await response.json();
+  if (!response.ok || data.code !== 0) {
+    throw new Error(`Failed to save Group Chat ID: ${data.msg || response.status}`);
+  }
+}
+
+// Resolve the record by an exact, unique chat ID, never by client/group name.
+export async function findVoiceRecordIdByChatId(chatId) {
+  validateVoiceChatId(chatId);
+  const url = `${voiceRecordsUrl()}/search?page_size=2`;
+  const token = await getBaseToken();
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      field_names: [VOICE_CHAT_ID_FIELD],
+      filter: {
+        conjunction: 'and',
+        conditions: [{
+          field_name: VOICE_CHAT_ID_FIELD,
+          operator: 'is',
+          value: [chatId],
+        }],
+      },
+    }),
+  });
+  const data = await response.json();
+  if (!response.ok || data.code !== 0 || !data.data) {
+    throw new Error(`Failed to find Voice record: ${data.msg || response.status}`);
+  }
+
+  const { items = [], has_more, total } = data.data;
+  if (!Array.isArray(items)) throw new Error('Invalid Voice search response');
+  if (items.length > 1 || has_more || total > 1) {
+    throw new Error('Multiple Voice records match this group chat ID');
+  }
+  if (!items.length) return null;
+  if (getVoiceGroupChatId(items[0]) !== chatId) {
+    throw new Error('Voice search returned a mismatched group chat ID');
+  }
+  const recordId = items[0].record_id;
+  voiceRecordUrl(recordId); // check the returned ID before using it
+  return recordId;
 }
 
 async function fetchTableRecords(tableId, clientName) {

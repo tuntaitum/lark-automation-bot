@@ -1,7 +1,7 @@
 import { sendDirectMessage, sendGroupMessage, sendGroupMention, createGroupChat, getGroupInfo, renameGroupChat, pinMessage, listClientChats, disbandGroupChat, getGroupMembers, sendAuthCard, sendVoiceCard, sendSupplyRequestCard, supplyRequestSubmittedCard } from './lark/messenger.js';
 import { copyTemplate, createNoteFile } from './lark/drive.js';
-import { getUserTokens, setLastActivity, deleteLastActivity, untrackGroup, trackGroup, deleteUntracked, claimSupplyRequest, setVoiceRecordForChat, getVoiceRecordForChat, deleteVoiceRecordForChat } from './tokenStore.js';
-import { getClientStory, formatStoryMessage, createSupplyRequestRecord, sendSupplyWorkflowWebhook } from './lark/base.js';
+import { getUserTokens, setLastActivity, deleteLastActivity, untrackGroup, trackGroup, deleteUntracked, claimSupplyRequest } from './tokenStore.js';
+import { getClientStory, formatStoryMessage, createSupplyRequestRecord, sendSupplyWorkflowWebhook, getVoiceRecord, getVoiceGroupChatId, updateVoiceGroupChatId, findVoiceRecordIdByChatId } from './lark/base.js';
 import { createTask } from './lark/tasks.js';
 import { getCompanyInfo, formatCompanyInfo } from './lark/dbd.js';
 
@@ -351,7 +351,6 @@ export async function handleEvent(body) {
       await disbandGroupChat(chatId);
       await deleteLastActivity(chatId);
       await deleteUntracked(chatId);
-      await deleteVoiceRecordForChat(chatId);
       return;
     }
 
@@ -371,13 +370,13 @@ export async function handleEvent(body) {
 
       const chatId = event.message.chat_id;
       try {
-        const recordId = await getVoiceRecordForChat(chatId);
+        const recordId = await findVoiceRecordIdByChatId(chatId);
         if (!recordId) {
           await sendGroupMessage(chatId, 'No Client Voice record is linked to this group.');
           return;
         }
 
-        await sendVoiceCard(chatId, recordId);
+        await sendVoiceCard(chatId, recordId, { requireLinkedChat: true });
       } catch (error) {
         console.error('Voice info error:', error.message);
         await sendGroupMessage(chatId, 'Unable to retrieve the Voice record. Please try again later.');
@@ -459,6 +458,20 @@ export async function handleEvent(body) {
   }
 }
 
+// If Base cannot store the chat ID, keep the initial Voice flow working and
+// give the owner the exact IDs needed to repair the association manually.
+async function linkVoiceGroup(recordId, chatId) {
+  try {
+    await updateVoiceGroupChatId(recordId, chatId);
+  } catch (error) {
+    console.error('Voice group link failed:', recordId, chatId, error.message);
+    await sendDirectMessage(
+      BOT_OWNER_ID,
+      `⚠️ Could not save Group Chat ID for Voice record ${recordId}. Please set Group Chat ID to ${chatId} in Base before using /voiceinfo.`
+    ).catch(error => console.error('Voice link warning failed:', error.message));
+  }
+}
+
 export async function handleNewVoice(body) {
   try {
 
@@ -470,10 +483,17 @@ export async function handleNewVoice(body) {
       throw new Error('Voice webhook is missing a valid recordId');
     }
 
+    // A repeated workflow run must not overwrite a previously linked group.
+    const existingRecord = await getVoiceRecord(recordId);
+    if (getVoiceGroupChatId(existingRecord)) {
+      console.log('Voice already has a Group Chat ID; skipping group creation:', recordId);
+      return;
+    }
+
     if (solution === "Vegetable Industry Solutions")  {
       const members = [...new Set([...DEFAULT_VEGGIES_MEMBER_IDS, BOT_OWNER_ID, CEO_USER_ID])];
       const chatId = await createGroupChat(`${clientName} - Veggie Solution`, members);
-      await setVoiceRecordForChat(chatId, recordId);
+      await linkVoiceGroup(recordId, chatId);
 
       await sendGroupMessage(chatId, `👋 Group created for *${clientName}*, service: Veggie Solution. \nTo create a supply knowledge sheet, type /SNsheet`);
       await sendDirectMessage(BOT_OWNER_ID, `✅ Done! Veggie Solution group created for *${clientName}*.`);
@@ -486,7 +506,7 @@ export async function handleNewVoice(body) {
     } else {
       const members = [...new Set([...DEFAULT_3PL_MEMBER_IDS, BOT_OWNER_ID, CEO_USER_ID])];
       const chatId = await createGroupChat(`${clientName} - 3PL`, members);
-      await setVoiceRecordForChat(chatId, recordId);
+      await linkVoiceGroup(recordId, chatId);
       
       await sendGroupMessage(chatId, `👋 Group created for *${clientName}*, service: 3PL.`);
       await sendDirectMessage(BOT_OWNER_ID, `✅ Done! 3PL group created for *${clientName}*.`);

@@ -106,17 +106,3 @@ export async function getGroupActivity(chatId) {
     untracked: untracked === '1',
   };
 }
-
-
-// Keep the exact Voice record associated with a chat in Redis (no expiry).
-export async function setVoiceRecordForChat(chatId, recordId) {
-  await redis.set(`voiceRecord:${chatId}`, recordId);
-}
-
-export async function getVoiceRecordForChat(chatId) {
-  return redis.get(`voiceRecord:${chatId}`);
-}
-
-export async function deleteVoiceRecordForChat(chatId) {
-  await redis.del(`voiceRecord:${chatId}`);
-}
