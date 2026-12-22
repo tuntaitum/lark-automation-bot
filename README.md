@@ -18,7 +18,12 @@ The group-only `/voiceinfo` command searches Voice Data for an exact and unique 
 
 Both the initial pinned card and the group-only `/voiceinfo` command fetch the current record from Base. The command posts a new card (it does not replace or pin the old card). Missing, duplicate or changed associations and read errors produce a message without showing unrelated record data.
 
-Existing `STORY_BASE_APP_TOKEN` and `VOICE_TABLE_ID` must identify the Voice Data table, and Lao Gong must have permission to read and edit it. The card uses the same column names as the form: Client, Cogistics Solution, สินค้าที่กำลังตามหา, ปัญหาฝั่งลูกค้า, อธิบาย Solution, (3PL) สินค้ากับขนาดสินค้า, (3PL) จุดหมายปลายทางของสินค้า, and the new (3PL) ความต้องการของลูกค้า. Historical ข้อมูลเพิ่มเติม is shown if populated. Set optional `LARK_FOOD_NEEDS_FIELD` if the new requirements column has a different name. The date column defaults to Date (fallback Voice Date); set optional `VOICE_DATE_FIELD` if the actual name differs. Verify these names in the actual Base before deploying.
+Existing `STORY_BASE_APP_TOKEN` and `VOICE_TABLE_ID` must identify the Voice Data table, and Lao Gong must have permission to read and edit it. The card uses Client and Cogistics Solution in its header, and renders only populated contact fields (ชื่อผู้ติดต่อ, อีเมลผู้ติดต่อ, เบอร์ผู้ติดต่อ) plus the three fields for the selected solution:
+
+- Veggie: สินค้าที่กำลังตามหา, ปัญหาฝั่งลูกค้า, อธิบาย Solution.
+- 3PL: (3PL) ความต้องการของลูกค้า, (3PL) สินค้ากับขนาดสินค้า, (3PL) จุดหมายปลายทางของสินค้า.
+
+If no enquiry answers are available yet, the card prompts employees to refresh using `/voiceinfo`. Empty fields, date, historical extra information, the other solution's answers, and the raw LINE user ID are not displayed. The LINE ID remains in Base. Verify the exact field names in the actual Base before deploying. Send the card only to internal groups authorized to see client contact details.
 
 Run the offline mocked Voice tests and existing activity tests with Node 22+ (module mocking enabled):
 

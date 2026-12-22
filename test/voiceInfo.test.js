@@ -5,8 +5,6 @@ process.env.STORY_BASE_APP_TOKEN = 'test-base';
 process.env.VOICE_TABLE_ID = 'test-table';
 process.env.BOT_OWNER_ID = 'owner';
 process.env.CEO_USER_ID = 'ceo';
-process.env.VOICE_DATE_FIELD = 'Date';
-process.env.LARK_FOOD_NEEDS_FIELD = '(3PL) ความต้องการของลูกค้า';
 
 const noop = async () => {};
 // Mock external dependencies only; exercise the actual Base, messenger, and bot code.
@@ -102,55 +100,83 @@ const event = (chatId, text = '/voiceinfo', chatType = 'group') => ({
 });
 const baseFields = solution => ({
   Client: [{ text: 'Test client' }],
-  Date: Date.parse('2026-12-22T00:00:00+07:00'),
+  'ชื่อผู้ติดต่อ': 'Test contact',
+  'อีเมลผู้ติดต่อ': [{ text: 'test@example.com' }],
+  'เบอร์ผู้ติดต่อ': '0812345678',
+  'LINE ID': 'U_internal_identifier',
   'Cogistics Solution': solution,
 });
 
 test('initial 3PL card fetches current Base data, refresh reads same record again without creating or pinning a group', async () => {
   records.set('recFood', {
     ...baseFields('Food Pipeline Solutions'),
-    '(3PL) สินค้ากับขนาดสินค้า': 'Frozen fruit',
+    '(3PL) สินค้ากับขนาดสินค้า': '  ',
+    '(3PL) ความต้องการของลูกค้า': [],
+    'อธิบาย Solution': 'VEGGIE ONLY',
+    'ข้อมูลเพิ่มเติม': 'LEGACY EXTRA',
+    'Date': 1797897600000,
   });
   await handleNewVoice({ recordId: 'recFood', clientName: 'Test client', solution: 'Food Pipeline Solutions', tplProduct: 'OLD SNAPSHOT' });
   const chatId = chats.at(-1).chatId;
   assert.equal(records.get('recFood')['Group Chat ID'], chatId);
   assert.deepEqual(writes.at(-1), { id: 'recFood', 'Group Chat ID': chatId });
-  assert.equal(records.get('recFood')['(3PL) สินค้ากับขนาดสินค้า'], 'Frozen fruit');
+  assert.equal(records.get('recFood')['(3PL) สินค้ากับขนาดสินค้า'], '  ');
   assert.equal(reads.at(-1), 'recFood');
   let card = JSON.stringify(cardMessages().at(-1).content);
-  assert.match(card, /Frozen fruit/);
-  assert.doesNotMatch(card, /OLD SNAPSHOT/);
-  assert.match(card, /Requirements:\*\* -/);
+  for (const value of ['Test client', 'Test contact', 'test@example.com', '0812345678']) assert.ok(card.includes(value), value);
+  assert.match(card, /No enquiry details available yet/);
+  assert.doesNotMatch(card, /OLD SNAPSHOT|Requirements:|Products:|Destination:|VEGGIE ONLY|LEGACY EXTRA|Voice Date|U_internal_identifier/);
   assert.match(card, /record=recFood/);
   const chatCount = chats.length, pinCount = pins.length, readCount = reads.length;
 
   records.get('recFood')['(3PL) ความต้องการของลูกค้า'] = 'Frozen storage';
+  records.get('recFood')['(3PL) สินค้ากับขนาดสินค้า'] = 'Frozen fruit';
   records.get('recFood')['(3PL) จุดหมายปลายทางของสินค้า'] = 'Modern Trade: Makro; Factories: ABC';
   await handleEvent(event(chatId));
   card = JSON.stringify(cardMessages().at(-1).content);
   assert.equal(cardMessages().at(-1).receive_id, chatId);
   assert.match(card, /Frozen storage/);
+  assert.match(card, /Frozen fruit/);
   assert.match(card, /Modern Trade: Makro; Factories: ABC/);
+  assert.doesNotMatch(card, /No enquiry details available yet|VEGGIE ONLY|LEGACY EXTRA|U_internal_identifier/);
   assert.equal(reads.length, readCount + 1);
   assert.equal(searches.at(-1), chatId);
   assert.equal(chats.length, chatCount);
   assert.equal(pins.length, pinCount);
 });
 
-test('Veggie uses live product, pain points, help and legacy extra info', async () => {
+test('Veggie uses live contact and only the three current questionnaire fields', async () => {
   records.set('recVeg', {
     ...baseFields('Vegetable Industry Solutions'),
     'สินค้าที่กำลังตามหา': [{ text: 'Mango' }],
     'ปัญหาฝั่งลูกค้า': ['NPD', 'Quality'],
     'อธิบาย Solution': 'Find supplier',
     'ข้อมูลเพิ่มเติม': 'Historical note',
+    'Date': 1797897600000,
+    '(3PL) ความต้องการของลูกค้า': '3PL ONLY',
   });
   await handleNewVoice({ recordID: 'recVeg', clientName: 'Test client', solution: 'Vegetable Industry Solutions' });
   const chatId = chats.at(-1).chatId;
   assert.equal(records.get('recVeg')['Group Chat ID'], chatId);
   const card = JSON.stringify(cardMessages().at(-1).content);
-  for (const value of ['Mango', 'NPD, Quality', 'Find supplier', 'Historical note', '22 Dec 2026', 'record=recVeg']) assert.ok(card.includes(value), value);
+  for (const value of ['Test client', 'Test contact', 'test@example.com', '0812345678', 'Mango', 'NPD, Quality', 'Find supplier', 'record=recVeg']) assert.ok(card.includes(value), value);
+  assert.doesNotMatch(card, /Historical note|Voice Date|3PL ONLY|U_internal_identifier|No enquiry details available yet/);
   assert.equal(cardMessages().at(-1).content.header.template, 'green');
+});
+
+test('partially filled Veggie questionnaire and contact details omit empty rows', async () => {
+  records.set('recPartial', {
+    ...baseFields('Vegetable Industry Solutions'),
+    'ชื่อผู้ติดต่อ': ' ',
+    'อีเมลผู้ติดต่อ': null,
+    'เบอร์ผู้ติดต่อ': [{ text: '   ' }],
+    'สินค้าที่กำลังตามหา': 'Peas',
+    'ปัญหาฝั่งลูกค้า': [],
+  });
+  await sendVoiceCard('oc_test', 'recPartial');
+  const card = JSON.stringify(cardMessages().at(-1).content);
+  assert.match(card, /Looking for:\*\* Peas/);
+  assert.doesNotMatch(card, /Contact:|Email:|Phone:|Pain points:|How can we help\?|No enquiry details available yet/);
 });
 
 test('missing association and direct message do not read or disclose any Voice data', async () => {

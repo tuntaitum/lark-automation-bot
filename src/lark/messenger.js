@@ -318,18 +318,12 @@ function voiceText(value) {
   return String(value).trim();
 }
 
-function voiceDate(value) {
-  const text = voiceText(value);
-  if (!text) return '-';
-  if (/^\d{13}$/.test(text)) {
-    const date = new Date(Number(text));
-    if (!Number.isNaN(date.getTime())) {
-      return date.toLocaleDateString('en-GB', {
-        timeZone: 'Asia/Bangkok', day: 'numeric', month: 'short', year: 'numeric',
-      });
-    }
-  }
-  return text;
+// A partially submitted form may have no answers yet. Only render populated fields.
+function voiceFieldRows(fields, definitions) {
+  return definitions.flatMap(([field, label]) => {
+    const value = voiceText(fields[field]);
+    return value ? [{ tag: 'markdown', content: `**${label}:** ${value}` }] : [];
+  });
 }
 
 export async function sendVoiceCard(chatId, recordId, { requireLinkedChat = false } = {}) {
@@ -351,31 +345,29 @@ export async function sendVoiceCard(chatId, recordId, { requireLinkedChat = fals
   const tableId = process.env.VOICE_TABLE_ID; // Voice Data table
   const recordUrl = `https://larksuite.com/base/${BASE_APP_TOKEN}?table=${tableId}&view=${viewId}&record=${recordId}`;
 
-  const clientName = voiceText(fields['Client']) || '-';
-  const date = voiceDate(fields[process.env.VOICE_DATE_FIELD || 'Date'] ?? fields['Voice Date']);
-  const extraInfo = voiceText(fields['ข้อมูลเพิ่มเติม']);
-  const foodNeeds = voiceText(fields[process.env.LARK_FOOD_NEEDS_FIELD || '(3PL) ความต้องการของลูกค้า']);
-  const solutionExplain = voiceText(fields['อธิบาย Solution']);
+  const clientName = voiceText(fields['Client']) || 'Unknown client';
 
   const headerColor = isVeggie ? 'green' : 'blue';
   const headerTitle = isVeggie
     ? `🥦 Veggie Voice — ${clientName}`
     : `🚛 3PL Voice — ${clientName}`;
 
-  // Keep the card layout and record link, and use the simplified form fields.
-  const details = isVeggie ? [
-    { tag: 'markdown', content: `**📅 Voice Date:** ${date}` },
-    { tag: 'markdown', content: `**🥬 กำลังตามหา:** ${voiceText(fields['สินค้าที่กำลังตามหา']) || '-'}` },
-    { tag: 'markdown', content: `**😣 Pain Point:** ${voiceText(fields['ปัญหาฝั่งลูกค้า']) || '-'}` },
-    { tag: 'markdown', content: `**📝 How can we help?:** ${solutionExplain || '-'}` },
+  // Match the form handler's createContactRecord and updateDetailsRecord fields.
+  // The internal LINE user ID remains in Base; it is not a contact handle.
+  const contacts = voiceFieldRows(fields, [
+    ['ชื่อผู้ติดต่อ', '👤 Contact'],
+    ['อีเมลผู้ติดต่อ', '✉️ Email'],
+    ['เบอร์ผู้ติดต่อ', '☎️ Phone'],
+  ]);
+  const details = voiceFieldRows(fields, isVeggie ? [
+    ['สินค้าที่กำลังตามหา', '🥬 Looking for'],
+    ['ปัญหาฝั่งลูกค้า', '😣 Pain points'],
+    ['อธิบาย Solution', '📝 How can we help?'],
   ] : [
-    { tag: 'markdown', content: `**📅 Voice Date:** ${date}` },
-    { tag: 'markdown', content: `**📦 Product:** ${voiceText(fields['(3PL) สินค้ากับขนาดสินค้า']) || '-'}` },
-    { tag: 'markdown', content: `**📍 Destination:** ${voiceText(fields['(3PL) จุดหมายปลายทางของสินค้า']) || '-'}` },
-    { tag: 'markdown', content: `**📝 Requirements:** ${foodNeeds || solutionExplain || '-'}` },
-  ];
-  // Older Voice records may still contain answers to the removed questions.
-  if (extraInfo) details.push({ tag: 'markdown', content: `**📝 Extra Info:** ${extraInfo}` });
+    ['(3PL) ความต้องการของลูกค้า', '📝 Requirements'],
+    ['(3PL) สินค้ากับขนาดสินค้า', '📦 Products'],
+    ['(3PL) จุดหมายปลายทางของสินค้า', '📍 Destination'],
+  ]);
 
   const card = {
     schema: '2.0',
@@ -388,7 +380,12 @@ export async function sendVoiceCard(chatId, recordId, { requireLinkedChat = fals
     },
     body: {
       elements: [
-        ...details,
+        ...contacts,
+        ...(contacts.length ? [{ tag: 'hr' }] : []),
+        ...(details.length ? details : [{
+          tag: 'markdown',
+          content: 'No enquiry details available yet. Use /voiceinfo to refresh.',
+        }]),
         { tag: 'hr' },
         {
         tag: 'button', // Lifted directly into elements array
